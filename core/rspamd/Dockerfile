@@ -1,5 +1,10 @@
 # syntax=docker/dockerfile-upstream:1.29.0
 
+# The embedding model is distributed as a separate, immutable OCI artifact so
+# it does not add a 127 MiB binary to the Mailu Git repository.
+ARG FASTTEXT_MODEL_IMAGE=ghcr.io/nextgens/mailu/fasttext-en-fr32:en-fr-32d-dsub2
+FROM ${FASTTEXT_MODEL_IMAGE} AS fasttext_model
+
 # rspamd image
 FROM base
 
@@ -9,7 +14,37 @@ LABEL version=$VERSION
 RUN set -euxo pipefail \
   ; apk add --no-cache rspamd rspamd-controller rspamd-fuzzy rspamd-proxy \
   ; mkdir /run/rspamd \
+  ; mkdir -p /usr/share/rspamd/fasttext \
   ; mkdir /overrides
+
+COPY --from=fasttext_model /cc.en.32.direct300.dsub2.ftz /usr/share/rspamd/fasttext/cc.en.32.direct300.dsub2.ftz
+COPY --from=fasttext_model /cc.fr.32.direct300.dsub2.ftz /usr/share/rspamd/fasttext/cc.fr.32.direct300.dsub2.ftz
+
+RUN echo '700f5d75fd3fc6a41eae6a44f9a41b91b7f95bf0d7a9d844732a12526bb6f3b0  /usr/share/rspamd/fasttext/cc.en.32.direct300.dsub2.ftz' | sha256sum -c -
+RUN echo '35059058a983ee80a1aaacc748f85f2b3a43dedd6da433eee1ec13ff8c9ec91f  /usr/share/rspamd/fasttext/cc.fr.32.direct300.dsub2.ftz' | sha256sum -c -
+
+# TEMPORARY PATCH -- remove this comment and the RUN block below, nothing else.
+#
+# Alpine builds rspamd against PUC-Rio Lua 5.4 instead of LuaJIT on some
+# architectures -- on 3.23 that is armv7, which Mailu publishes. dmarc.lua
+# hands the fractional double from task:get_date() to os.date(); LuaJIT truncated
+# it, Lua 5.3+ rejects it. The exception aborts the DNS callback before any report
+# data reaches redis, so DMARC reporting silently collects nothing. Policy
+# evaluation is unaffected -- the symbols are inserted earlier in the function.
+#
+# Fixed in rspamd 4.1.0; alpine 3.23 ships 3.14.0 and 3.24 ships 4.0.1:
+# https://github.com/rspamd/rspamd/blob/master/src/plugins/lua/dmarc.lua
+#
+# HOW THIS ENDS: the build fails as soon as the packaged dmarc.lua already
+# carries the fix. When that happens, delete this comment and the RUN block --
+# no other file participates in this workaround.
+RUN set -euxo pipefail \
+  ; f=/usr/share/rspamd/plugins/dmarc.lua \
+  ; if grep -q 'math.floor(task:get_date' "$f" ; then \
+      echo "rspamd ships the DMARC reporting fix: delete this RUN block" >&2 ; exit 1 ; \
+    fi \
+  ; sed -i "s#^\( *\)task:get_date({ format = 'connect', gmt = false }))#\1math.floor(task:get_date({ format = 'connect', gmt = false })))#" "$f" \
+  ; grep -q 'math.floor(task:get_date' "$f"
 
 COPY conf/ /conf/
 COPY start.py /
