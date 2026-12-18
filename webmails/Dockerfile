@@ -110,6 +110,8 @@ RUN set -euxo pipefail \
   ; chmod -R a+rX /var/www/snappymail \
   ; chown -R root:root /var/www/snappymail \
   ; chown -R mailu:mailu /var/www/snappymail/data \
+  ; chmod -R a-w /var/www/snappymail \
+  ; chmod -R u+w /var/www/snappymail/data \
   ; chown -R root:root /var/www/roundcube/ \
   ; chown -R mailu:mailu /var/www/roundcube/temp /var/www/roundcube/logs \
   ; chmod -R a+rX /var/www/roundcube
